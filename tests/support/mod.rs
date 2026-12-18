@@ -67,6 +67,7 @@ impl Fx {
         cmd.env("LC_ALL", "C");
         cmd.env("TZ", "UTC");
         cmd.env("GIT_CONFIG_NOSYSTEM", "1");
+        cmd.env("GIT_CONFIG_GLOBAL", self.root.join("home/.gitconfig"));
         cmd.env("GIT_CEILING_DIRECTORIES", &self.root.0);
         cmd.env("GIT_AUTHOR_DATE", "2005-04-07T22:13:13 +0000");
         cmd.env("GIT_COMMITTER_DATE", "2005-04-07T22:13:13 +0000");
@@ -247,8 +248,12 @@ fn copy_entry(src: &Path, dst: &Path) {
     }
 }
 
+pub fn open_repo(repo: &Path) -> gix::Repository {
+    gix::open_opts(repo, gix::open::Options::isolated()).expect("open repo")
+}
+
 pub fn index_state(repo: &Path) -> gix::index::State {
-    let repo = gix::open(repo).expect("open repo");
+    let repo = open_repo(repo);
     let file = gix::index::File::at(
         repo.index_path(),
         repo.object_hash(),

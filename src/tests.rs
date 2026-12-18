@@ -34,6 +34,7 @@ fn git(repo: &Path, home: &Path, args: &[&str]) -> Output {
         .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
         .env("HOME", home)
         .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", home.join(".gitconfig"))
         .env("GIT_AUTHOR_DATE", "2005-04-07T22:13:13 +0000")
         .env("GIT_COMMITTER_DATE", "2005-04-07T22:13:13 +0000")
         .env("LANG", "C")
@@ -97,7 +98,7 @@ fn standard(label: &str) -> (Temp, PathBuf, PathBuf) {
 }
 
 fn open(repo: &Path) -> gix::Repository {
-    gix::open(repo).expect("open repository")
+    gix::open_opts(repo, gix::open::Options::isolated()).expect("open repository")
 }
 
 #[test]

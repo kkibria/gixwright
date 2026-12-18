@@ -28,7 +28,7 @@ fn clean_switch_matches_git_oracle() {
     copy_tree(&base, &subject);
 
     fx.ok(&oracle, &["checkout", "-q", "topic"]);
-    let repo = gix::open(&subject).expect("open");
+    let repo = support::open_repo(&subject);
     let outcome = switch_branch(&repo, &full_name("refs/heads/topic"), &options()).expect("switch");
     assert!(matches!(outcome.head, HeadDisposition::Switched { .. }));
     assert_eq!(observe(&fx, &subject), observe(&fx, &oracle));
@@ -61,7 +61,7 @@ fn untracked_collision_refused_and_preserved() {
         "Git must preserve state"
     );
 
-    let repo = gix::open(&subject).expect("open");
+    let repo = support::open_repo(&subject);
     let err =
         switch_branch(&repo, &full_name("refs/heads/topic"), &options()).expect_err("must refuse");
     assert!(
@@ -108,7 +108,7 @@ fn ignored_collision_policy_matches_git_variants() {
     assert!(!no_ok, "Git --no-overwrite-ignore must refuse");
     assert_eq!(observe(&fx, &oracle_no), oracle_no_before);
 
-    let repo = gix::open(&subject_refuse).expect("open");
+    let repo = support::open_repo(&subject_refuse);
     let err = switch_branch(&repo, &full_name("refs/heads/topic"), &options())
         .expect_err("default policy must refuse");
     assert!(matches!(
@@ -117,7 +117,7 @@ fn ignored_collision_policy_matches_git_variants() {
     ));
     assert_eq!(observe(&fx, &subject_refuse), subject_before);
 
-    let repo = gix::open(&subject_overwrite).expect("open");
+    let repo = support::open_repo(&subject_overwrite);
     switch_branch(
         &repo,
         &full_name("refs/heads/topic"),
@@ -149,7 +149,7 @@ fn unrelated_untracked_and_ignored_content_preserved() {
     let subject = fx.path("subject");
     copy_tree(&base, &subject);
     fx.ok(&oracle, &["checkout", "-q", "topic"]);
-    let repo = gix::open(&subject).expect("open");
+    let repo = support::open_repo(&subject);
     switch_branch(&repo, &full_name("refs/heads/topic"), &options()).expect("switch");
     assert_eq!(observe(&fx, &subject), observe(&fx, &oracle));
     assert_eq!(fs::read(subject.join("notes.txt")).unwrap(), b"untracked\n");
@@ -176,7 +176,7 @@ fn tracked_deletion_applied_on_switch() {
     let subject = fx.path("subject");
     copy_tree(&base, &subject);
     fx.ok(&oracle, &["checkout", "-q", "topic"]);
-    let repo = gix::open(&subject).expect("open");
+    let repo = support::open_repo(&subject);
     switch_branch(&repo, &full_name("refs/heads/topic"), &options()).expect("switch");
     assert_eq!(observe(&fx, &subject), observe(&fx, &oracle));
     assert!(!subject.join("old.txt").exists());
@@ -201,7 +201,7 @@ fn file_directory_transitions() {
     let subject = fx.path("subject");
     copy_tree(&base, &subject);
     fx.ok(&oracle, &["checkout", "-q", "topic"]);
-    let repo = gix::open(&subject).expect("open");
+    let repo = support::open_repo(&subject);
     switch_branch(&repo, &full_name("refs/heads/topic"), &options()).expect("switch");
     assert_eq!(observe(&fx, &subject), observe(&fx, &oracle));
 }
@@ -226,7 +226,7 @@ fn symlink_creation_does_not_traverse_external_target() {
 
     let subject = fx.path("subject");
     copy_tree(&base, &subject);
-    let repo = gix::open(&subject).expect("open");
+    let repo = support::open_repo(&subject);
     switch_branch(&repo, &full_name("refs/heads/topic"), &options()).expect("switch");
     assert_eq!(
         fs::read_link(subject.join("link")).expect("link exists"),
@@ -260,7 +260,7 @@ fn symlink_escape_refused() {
     fx.ok(&base, &["checkout", "-q", "main"]);
     let before = observe(&fx, &base);
 
-    let repo = gix::open(&base).expect("open");
+    let repo = support::open_repo(&base);
     let err =
         switch_branch(&repo, &full_name("refs/heads/topic"), &options()).expect_err("must refuse");
     assert!(
@@ -282,7 +282,7 @@ fn dirty_tracked_state_refused() {
     fx.ok(&repo_path, &["checkout", "-q", "main"]);
     fs::write(repo_path.join("a.txt"), b"modified\n").expect("modify");
     let before = observe(&fx, &repo_path);
-    let repo = gix::open(&repo_path).expect("open");
+    let repo = support::open_repo(&repo_path);
     let err =
         switch_branch(&repo, &full_name("refs/heads/topic"), &options()).expect_err("must refuse");
     assert!(matches!(
@@ -309,7 +309,7 @@ fn unsupported_shapes_detected() {
             bare.to_str().unwrap(),
         ],
     );
-    let repo = gix::open(&bare).expect("open bare");
+    let repo = support::open_repo(&bare);
     let err = switch_branch(&repo, &full_name("refs/heads/main"), &options())
         .expect_err("bare must be unsupported");
     assert!(matches!(
@@ -332,7 +332,7 @@ fn unsupported_shapes_detected() {
             linked.to_str().unwrap(),
         ],
     );
-    let repo = gix::open(&linked).expect("open linked");
+    let repo = support::open_repo(&linked);
     let err = switch_branch(&repo, &full_name("refs/heads/main"), &options())
         .expect_err("linked worktree must be unsupported");
     assert!(matches!(
@@ -349,7 +349,7 @@ fn noop_switch_does_not_write_reflog() {
     fx.commit_file(&repo_path, "a.txt", b"a\n", "a");
     let reflog = fs::read(repo_path.join(".git/logs/HEAD")).expect("reflog");
     let before = observe(&fx, &repo_path);
-    let repo = gix::open(&repo_path).expect("open");
+    let repo = support::open_repo(&repo_path);
     let outcome = switch_branch(&repo, &full_name("refs/heads/main"), &options()).expect("noop");
     assert!(matches!(outcome.head, HeadDisposition::AlreadyOn { .. }));
     assert_eq!(fs::read(repo_path.join(".git/logs/HEAD")).unwrap(), reflog);
@@ -380,7 +380,7 @@ fn executable_mode_applied() {
     let subject = fx.path("subject");
     copy_tree(&base, &subject);
     fx.ok(&oracle, &["checkout", "-q", "topic"]);
-    let repo = gix::open(&subject).expect("open");
+    let repo = support::open_repo(&subject);
     switch_branch(&repo, &full_name("refs/heads/topic"), &options()).expect("switch");
     assert_eq!(observe(&fx, &subject), observe(&fx, &oracle));
 }
@@ -419,7 +419,7 @@ fn attributes_conversion_matches_git() {
     let subject = fx.path("subject");
     copy_tree(&base, &subject);
     fx.ok(&oracle, &["checkout", "-q", "topic"]);
-    let repo = gix::open(&subject).expect("open");
+    let repo = support::open_repo(&subject);
     switch_branch(&repo, &full_name("refs/heads/topic"), &options()).expect("switch");
     assert_eq!(observe(&fx, &subject), observe(&fx, &oracle));
     let bytes = fs::read(subject.join("data.txt")).unwrap();
@@ -456,7 +456,7 @@ fn apply_merge_result_matches_squash_oracle() {
     fx.ok(&oracle, &["merge", "--squash", "deployment"]);
     let target_state = index_state(&oracle);
 
-    let repo = gix::open(&subject).expect("open");
+    let repo = support::open_repo(&subject);
     let outcome = apply_merge_result(&repo, target_state, &options()).expect("apply");
     assert!(matches!(outcome.head, HeadDisposition::Unchanged));
     assert_eq!(observe(&fx, &subject), observe(&fx, &oracle));
@@ -483,7 +483,7 @@ fn case_alias_refused() {
     copy_tree(&base, &subject);
     fs::write(subject.join("README.md"), b"untracked upper\n").expect("alias");
     let before = observe(&fx, &subject);
-    let repo = gix::open(&subject).expect("open");
+    let repo = support::open_repo(&subject);
     let err =
         switch_branch(&repo, &full_name("refs/heads/topic"), &options()).expect_err("must refuse");
     assert!(
@@ -512,7 +512,7 @@ fn conflicted_target_index_refused() {
     fx.init(&subject, "main");
     fx.commit_file(&subject, "a.txt", b"a\n", "a");
     let before = observe(&fx, &subject);
-    let repo = gix::open(&subject).expect("open");
+    let repo = support::open_repo(&subject);
     let err = apply_merge_result(&repo, target_state, &options())
         .expect_err("must refuse conflicted target");
     assert!(matches!(
@@ -536,7 +536,7 @@ fn head_update_failure_reported_as_partial() {
     let subject = fx.path("subject");
     copy_tree(&base, &subject);
     fs::write(subject.join(".git/HEAD.lock"), b"held\n").expect("HEAD lock");
-    let repo = gix::open(&subject).expect("open");
+    let repo = support::open_repo(&subject);
     let err = switch_branch(&repo, &full_name("refs/heads/topic"), &options())
         .expect_err("HEAD update must fail");
     assert!(
@@ -569,7 +569,7 @@ fn write_failure_reported_as_partial() {
             .expect("chmod");
     }
 
-    let repo = gix::open(&base).expect("open");
+    let repo = support::open_repo(&base);
     let result = switch_branch(&repo, &full_name("refs/heads/topic"), &options());
     #[cfg(unix)]
     {
@@ -600,7 +600,7 @@ fn index_lock_contention_reports_locked_and_preserves_lock() {
     fx.ok(&repo_path, &["checkout", "-q", "main"]);
     let before = observe(&fx, &repo_path);
     fs::write(repo_path.join(".git/index.lock"), b"other owner\n").expect("lock");
-    let repo = gix::open(&repo_path).expect("open");
+    let repo = support::open_repo(&repo_path);
     let err = switch_branch(&repo, &full_name("refs/heads/topic"), &options())
         .expect_err("must report lock");
     assert!(
@@ -627,7 +627,7 @@ fn staged_change_refused() {
     fs::write(repo_path.join("a.txt"), b"staged change\n").expect("write");
     fx.ok(&repo_path, &["add", "a.txt"]);
     let before = observe(&fx, &repo_path);
-    let repo = gix::open(&repo_path).expect("open");
+    let repo = support::open_repo(&repo_path);
     let err = switch_branch(&repo, &full_name("refs/heads/topic"), &options())
         .expect_err("must refuse staged changes");
     assert!(matches!(
@@ -655,7 +655,7 @@ fn tracked_path_is_not_blocked_by_ignore_pattern() {
     let subject = fx.path("subject");
     copy_tree(&base, &subject);
     fx.ok(&oracle, &["checkout", "-q", "topic"]);
-    let repo = gix::open(&subject).expect("open");
+    let repo = support::open_repo(&subject);
     switch_branch(&repo, &full_name("refs/heads/topic"), &options())
         .expect("tracked path may change");
     assert_eq!(observe(&fx, &subject), observe(&fx, &oracle));
@@ -674,7 +674,7 @@ fn nested_untracked_directory_at_target_file_refused() {
     fs::create_dir_all(base.join("d")).expect("dir d");
     fs::write(base.join("d/nested.txt"), b"untracked\n").expect("nested");
     let before = observe(&fx, &base);
-    let repo = gix::open(&base).expect("open");
+    let repo = support::open_repo(&base);
     let err =
         switch_branch(&repo, &full_name("refs/heads/topic"), &options()).expect_err("must refuse");
     assert!(
@@ -700,7 +700,7 @@ fn unmerged_base_index_unsupported() {
     fx.commit_file(&conflict, "x.txt", b"right\n", "right");
     let (merge_ok, _, _) = fx.probe(&conflict, &["merge", "left"]);
     assert!(!merge_ok);
-    let repo = gix::open(&conflict).expect("open");
+    let repo = support::open_repo(&conflict);
     let err = switch_branch(&repo, &full_name("refs/heads/left"), &options())
         .expect_err("must be unsupported");
     assert!(matches!(
@@ -719,7 +719,7 @@ fn split_index_unsupported() {
     fx.commit_file(&repo_path, "b.txt", b"b\n", "b");
     fx.ok(&repo_path, &["checkout", "-q", "main"]);
     fx.ok(&repo_path, &["update-index", "--split-index"]);
-    let repo = gix::open(&repo_path).expect("open");
+    let repo = support::open_repo(&repo_path);
     let err = switch_branch(&repo, &full_name("refs/heads/topic"), &options())
         .expect_err("must be unsupported");
     assert!(
@@ -746,7 +746,7 @@ fn sparse_index_unsupported() {
     fx.ok(&repo_path, &["checkout", "-q", "-b", "topic"]);
     fx.commit_file(&repo_path, "sub/c.txt", b"c\n", "c");
     fx.ok(&repo_path, &["checkout", "-q", "main"]);
-    let repo = gix::open(&repo_path).expect("open");
+    let repo = support::open_repo(&repo_path);
     let err = switch_branch(&repo, &full_name("refs/heads/topic"), &options())
         .expect_err("must be unsupported");
     assert!(
@@ -785,7 +785,7 @@ fn submodule_entry_unsupported() {
     fx.commit_file(&repo_path, "topic.txt", b"t\n", "topic");
     fx.ok(&repo_path, &["checkout", "-q", "main"]);
 
-    let repo = gix::open(&repo_path).expect("open");
+    let repo = support::open_repo(&repo_path);
     let err = switch_branch(&repo, &full_name("refs/heads/topic"), &options())
         .expect_err("must be unsupported");
     assert!(
@@ -813,7 +813,7 @@ fn attribute_change_between_indexes_refused() {
     );
     fx.ok(&repo_path, &["checkout", "-q", "main"]);
     let before = observe(&fx, &repo_path);
-    let repo = gix::open(&repo_path).expect("open");
+    let repo = support::open_repo(&repo_path);
     let err = switch_branch(&repo, &full_name("refs/heads/topic"), &options())
         .expect_err("must be unsupported");
     assert!(
@@ -870,7 +870,7 @@ fn unchanged_attribute_files_not_rewritten() {
         })
         .collect();
 
-    let repo = gix::open(&repo_path).expect("open");
+    let repo = support::open_repo(&repo_path);
     switch_branch(&repo, &full_name("refs/heads/topic"), &options()).expect("switch");
 
     let after: Vec<SystemTime> = [".gitattributes", "sub/.gitattributes"]
@@ -905,7 +905,7 @@ fn identical_tree_switch_updates_head() {
     fx.ok(&repo_path, &["branch", "topic"]);
     let index_before = fs::read(repo_path.join(".git/index")).expect("index");
     let reflog_before = fs::read(repo_path.join(".git/logs/HEAD")).expect("reflog");
-    let repo = gix::open(&repo_path).expect("open");
+    let repo = support::open_repo(&repo_path);
     switch_branch(&repo, &full_name("refs/heads/topic"), &options()).expect("switch");
     assert_eq!(
         fx.ok(&repo_path, &["symbolic-ref", "--short", "HEAD"])
@@ -931,7 +931,7 @@ fn missing_and_non_local_branches_refused() {
     fx.init(&repo_path, "main");
     fx.commit_file(&repo_path, "a.txt", b"a\n", "base");
     fx.ok(&repo_path, &["update-ref", "refs/remotes/origin/x", "HEAD"]);
-    let repo = gix::open(&repo_path).expect("open");
+    let repo = support::open_repo(&repo_path);
 
     let err = switch_branch(&repo, &full_name("refs/heads/nope"), &options())
         .expect_err("missing branch");
@@ -955,7 +955,7 @@ fn unborn_head_refused() {
     fx.init(&repo_path, "main");
     fx.commit_file(&repo_path, "a.txt", b"a\n", "base");
     fx.ok(&repo_path, &["checkout", "-q", "--orphan", "orphan"]);
-    let repo = gix::open(&repo_path).expect("open");
+    let repo = support::open_repo(&repo_path);
     let err =
         switch_branch(&repo, &full_name("refs/heads/main"), &options()).expect_err("unborn HEAD");
     assert!(
