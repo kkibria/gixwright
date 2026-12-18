@@ -10,3 +10,6 @@ publish = false
 
 [dependencies]
 gix = { git = "https://github.com/GitoxideLabs/gitoxide", rev = "bd8a4b3fd87366a568a13618bbfe0459b5259428" }
+
+[dev-dependencies]
+gix = { git = "https://github.com/GitoxideLabs/gitoxide", rev = "bd8a4b3fd87366a568a13618bbfe0459b5259428" }
