@@ -108,10 +108,11 @@ outcome types.
 
 ## Dependencies
 
-`gix` is pinned in `Cargo.toml` to the exact gitoxide Git revision used for the
-M4 research:
-`bd8a4b3fd87366a568a13618bbfe0459b5259428`. A released dependency will be
-selected and verification rerun before any crates.io publication.
+`gix` is the released crates.io version `0.91.0`, resolved exactly by the
+committed `Cargo.lock`. The M0-M5 research used gitoxide Git revision
+`bd8a4b3fd87366a568a13618bbfe0459b5259428`; M6 qualified the released crate
+for the APIs this library uses. Companion crates are resolved transitively by
+Cargo and recorded in the lockfile.
 
 ## Build and test
 

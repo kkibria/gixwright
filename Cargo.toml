@@ -9,7 +9,7 @@ repository = "https://github.com/kkibria/gixwright.git"
 publish = false
 
 [dependencies]
-gix = { git = "https://github.com/GitoxideLabs/gitoxide", rev = "bd8a4b3fd87366a568a13618bbfe0459b5259428" }
+gix = "0.91.0"
 
 [dev-dependencies]
-gix = { git = "https://github.com/GitoxideLabs/gitoxide", rev = "bd8a4b3fd87366a568a13618bbfe0459b5259428" }
+gix = "0.91.0"

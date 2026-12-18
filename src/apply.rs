@@ -21,6 +21,15 @@ thread_local! {
     static FAIL_AFTER_REMOVALS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static BEFORE_INDEX_COMMIT: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
         const { std::cell::RefCell::new(None) };
+    static CHECKOUT_OUTCOME_OVERRIDE: std::cell::RefCell<Option<gix::worktree::state::checkout::Outcome>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) fn set_checkout_outcome_override(
+    outcome: Option<gix::worktree::state::checkout::Outcome>,
+) {
+    CHECKOUT_OUTCOME_OVERRIDE.with(|slot| *slot.borrow_mut() = outcome);
 }
 
 #[cfg(test)]
@@ -466,16 +475,21 @@ pub(crate) fn apply(repo: &gix::Repository, plan: TransitionPlan) -> Result<Tran
         }
     }
 
+    let should_interrupt = std::sync::atomic::AtomicBool::new(false);
     match gix::worktree::state::checkout(
         &mut partial_state,
         &workdir,
         objects,
         &gix::progress::Discard,
         &gix::progress::Discard,
-        &|| false,
+        &should_interrupt,
         checkout_options,
     ) {
         Ok(outcome) => {
+            #[cfg(test)]
+            let outcome = CHECKOUT_OUTCOME_OVERRIDE
+                .with(|slot| slot.borrow_mut().take())
+                .unwrap_or(outcome);
             let problems = checkout_problems(&outcome);
             if !problems.is_empty() {
                 return Err(partial(

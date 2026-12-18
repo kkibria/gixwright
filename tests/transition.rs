@@ -206,6 +206,7 @@ fn file_directory_transitions() {
     assert_eq!(observe(&fx, &subject), observe(&fx, &oracle));
 }
 
+#[cfg(unix)]
 #[test]
 fn symlink_creation_does_not_traverse_external_target() {
     let fx = Fx::new("symlink");
@@ -234,6 +235,7 @@ fn symlink_creation_does_not_traverse_external_target() {
     assert_eq!(fs::read(outside.join("sentinel")).unwrap(), b"outside\n");
 }
 
+#[cfg(unix)]
 #[test]
 fn symlink_escape_refused() {
     let fx = Fx::new("symlink-escape");
@@ -354,6 +356,7 @@ fn noop_switch_does_not_write_reflog() {
     assert_eq!(observe(&fx, &repo_path), before);
 }
 
+#[cfg(unix)]
 #[test]
 fn executable_mode_applied() {
     let fx = Fx::new("mode");
@@ -548,6 +551,7 @@ fn head_update_failure_reported_as_partial() {
     assert!(!subject.join(".git/index.lock").exists());
 }
 
+#[cfg(unix)]
 #[test]
 fn write_failure_reported_as_partial() {
     let fx = Fx::new("write-failure");

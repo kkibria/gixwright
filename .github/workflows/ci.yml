@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  workflow_dispatch:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: verify (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - macos-15
+          - ubuntu-24.04
+          - windows-2025
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust 1.95
+        run: |
+          rustup toolchain install 1.95.0 --profile minimal
+          rustup component add rustfmt clippy --toolchain 1.95.0
+          rustup default 1.95.0
+          rustc --version
+          cargo --version
+
+      - name: Platform information
+        shell: bash
+        run: |
+          uname -a || true
+          git --version
+          rustc -vV
+          d="$(mktemp -d)"
+          touch "$d/CaseProbe"
+          if [ -e "$d/caseprobe" ]; then echo "filesystem: case-insensitive"; else echo "filesystem: case-sensitive"; fi
+          rm -rf "$d"
+
+      - name: Formatting
+        run: cargo fmt --check
+
+      - name: Clippy (warnings denied)
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Tests
+        run: cargo test --locked
+
+      - name: Documentation
+        run: cargo doc --no-deps --locked
+
+      - name: Package verification
+        run: cargo package --allow-dirty --locked

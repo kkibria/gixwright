@@ -6,6 +6,7 @@ use std::process::{Command, Output};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use gix::bstr::ByteSlice;
+use gix::index::entry::{Flags, Stat};
 
 use crate::{HeadState, IndexState, TransitionError, TransitionOptions, switch_branch};
 
@@ -250,6 +251,7 @@ fn directory_content_change_detected() {
     assert_eq!(fs::read(repo_path.join("d/extra.txt")).unwrap(), b"extra\n");
 }
 
+#[cfg(unix)]
 #[test]
 fn ancestor_symlink_substitution_detected() {
     let (_tmp, repo_path, home) = fixture("symlink-race");
@@ -281,6 +283,7 @@ fn ancestor_symlink_substitution_detected() {
     assert!(!outside.join("file.txt").exists());
 }
 
+#[cfg(unix)]
 #[test]
 fn removal_failure_midway_is_partial() {
     let (_tmp, repo_path, home) = fixture("removal-failure");
@@ -366,6 +369,7 @@ fn checkout_partial_failure_marks_writes_uncertain() {
     assert!(!repo_path.join(".git/index.lock").exists());
 }
 
+#[cfg(unix)]
 #[test]
 fn index_commit_failure_reports_unknown_index() {
     let (_tmp, repo_path, _home) = standard("index-commit");
@@ -401,4 +405,102 @@ fn index_commit_failure_reports_unknown_index() {
         }
         let _ = fs::remove_file(repo_path.join(".git/index.lock"));
     }
+}
+
+#[test]
+fn checkout_outer_ok_with_reported_problems_is_partial() {
+    let variants = [
+        "collision",
+        "error",
+        "delayed-unknown",
+        "delayed-unprocessed",
+    ];
+    for variant in variants {
+        let (_tmp, repo_path, _home) = standard(&format!("checkout-ok-{variant}"));
+        let repo = open(&repo_path);
+        let mut outcome = gix::worktree::state::checkout::Outcome {
+            files_updated: 1,
+            ..Default::default()
+        };
+        match variant {
+            "collision" => outcome
+                .collisions
+                .push(gix::worktree::state::checkout::Collision {
+                    path: "x.txt".into(),
+                    error_kind: std::io::ErrorKind::AlreadyExists,
+                }),
+            "error" => outcome
+                .errors
+                .push(gix::worktree::state::checkout::ErrorRecord {
+                    path: "x.txt".into(),
+                    error: gix::error::message("injected checkout error").into(),
+                }),
+            "delayed-unknown" => outcome.delayed_paths_unknown.push("x.txt".into()),
+            "delayed-unprocessed" => outcome.delayed_paths_unprocessed.push("x.txt".into()),
+            _ => unreachable!(),
+        }
+        crate::apply::set_checkout_outcome_override(Some(outcome));
+        let err = switch_branch(&repo, &topic(), &TransitionOptions::default())
+            .expect_err("reported checkout problem must not be success");
+        match err {
+            TransitionError::Partial(partial) => {
+                assert_eq!(partial.index, IndexState::Unchanged, "{variant}");
+                assert_eq!(partial.head, HeadState::Unchanged, "{variant}");
+                assert!(
+                    partial.detail.contains("checkout reported problems"),
+                    "{variant}: {partial:?}"
+                );
+                assert!(
+                    !partial.uncertain.is_empty(),
+                    "{variant}: writes must be uncertain"
+                );
+            }
+            other => panic!("{variant}: expected partial, got {other:?}"),
+        }
+    }
+}
+
+fn unsafe_path_case(label: &str, rel: &[u8]) {
+    let (_tmp, repo_path, _home) = standard(label);
+    let repo = open(&repo_path);
+    let blob = repo.write_blob(b"x\n").expect("blob").detach();
+    let file = gix::index::File::at(
+        repo.index_path(),
+        repo.object_hash(),
+        false,
+        Default::default(),
+    )
+    .expect("index");
+    let (mut state, path) = file.into_parts();
+    state.dangerously_push_entry(
+        Stat::default(),
+        blob,
+        Flags::empty(),
+        gix::index::entry::Mode::FILE,
+        gix::bstr::BStr::new(rel),
+    );
+    state.sort_entries();
+    let mut file = gix::index::File::from_state(state, path);
+    file.write(Default::default(), gix::fs::SharedPermissions::Umask)
+        .expect("write malicious index");
+    let err = switch_branch(&repo, &topic(), &TransitionOptions::default())
+        .expect_err("unsafe path must be refused");
+    assert!(
+        matches!(err, TransitionError::Refused(crate::Refusal::UnsafePath(_))),
+        "{label}: got {err:?}"
+    );
+    let outside = repo_path.parent().expect("parent").join("outside.txt");
+    assert!(
+        !outside.exists(),
+        "{label}: must not write outside the worktree"
+    );
+}
+
+#[test]
+fn unsafe_index_paths_refused() {
+    unsafe_path_case("unsafe-traversal", b"../outside.txt");
+    unsafe_path_case("unsafe-absolute", b"/abs.txt");
+    unsafe_path_case("unsafe-middle", b"a/../b");
+    #[cfg(windows)]
+    unsafe_path_case("unsafe-backslash", b"a\\..\\b");
 }
