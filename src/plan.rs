@@ -72,9 +72,10 @@ pub(crate) struct PlanRequest<'a> {
 }
 
 fn bstring(path: &Path) -> Result<BString> {
-    gix::path::into_bstr(path)
-        .map(|b| b.into_owned())
-        .map_err(|e| TransitionError::gix("convert path", e))
+    let bytes = gix::path::into_bstr(path).map_err(|e| TransitionError::gix("convert path", e))?;
+    // Index paths always use '/' separators; on Windows the native path uses
+    // '\', which would otherwise make worktree keys unmatchable.
+    Ok(gix::path::to_unix_separators_on_windows(bytes).into_owned())
 }
 
 pub(crate) fn index_map(state: &gix::index::State) -> BTreeMap<BString, IndexEntryData> {
