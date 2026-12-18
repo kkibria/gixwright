@@ -708,3 +708,69 @@ fn split_index_unsupported() {
         "unexpected: {err:?}"
     );
 }
+
+#[test]
+fn sparse_index_unsupported() {
+    let fx = Fx::new("sparse-index");
+    let repo_path = fx.path("repo");
+    fx.init(&repo_path, "main");
+    std::fs::create_dir_all(repo_path.join("sub")).expect("sub");
+    std::fs::create_dir_all(repo_path.join("other")).expect("other");
+    fx.commit_file(&repo_path, "sub/a.txt", b"a\n", "a");
+    fx.commit_file(&repo_path, "other/b.txt", b"b\n", "b");
+    fx.ok(&repo_path, &["sparse-checkout", "init", "--cone"]);
+    fx.ok(&repo_path, &["config", "index.sparse", "true"]);
+    fx.ok(&repo_path, &["sparse-checkout", "set", "sub"]);
+    fx.ok(&repo_path, &["checkout", "-q", "-b", "topic"]);
+    fx.commit_file(&repo_path, "sub/c.txt", b"c\n", "c");
+    fx.ok(&repo_path, &["checkout", "-q", "main"]);
+    let repo = gix::open(&repo_path).expect("open");
+    let err = switch_branch(&repo, &full_name("refs/heads/topic"), &options())
+        .expect_err("must be unsupported");
+    assert!(
+        matches!(
+            err,
+            TransitionError::Unsupported(gixwright::Unsupported::SparseIndex)
+        ),
+        "unexpected: {err:?}"
+    );
+}
+
+#[test]
+fn submodule_entry_unsupported() {
+    let fx = Fx::new("submodule-entry");
+    let sub = fx.path("subrepo");
+    fx.init(&sub, "main");
+    fx.commit_file(&sub, "s.txt", b"s\n", "s");
+
+    let repo_path = fx.path("super");
+    fx.init(&repo_path, "main");
+    fx.commit_file(&repo_path, "README.md", b"base\n", "base");
+    fx.ok(
+        &repo_path,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "-q",
+            sub.to_str().unwrap(),
+            "sub",
+        ],
+    );
+    fx.ok(&repo_path, &["commit", "-q", "-m", "add submodule"]);
+    fx.ok(&repo_path, &["checkout", "-q", "-b", "topic"]);
+    fx.commit_file(&repo_path, "topic.txt", b"t\n", "topic");
+    fx.ok(&repo_path, &["checkout", "-q", "main"]);
+
+    let repo = gix::open(&repo_path).expect("open");
+    let err = switch_branch(&repo, &full_name("refs/heads/topic"), &options())
+        .expect_err("must be unsupported");
+    assert!(
+        matches!(
+            err,
+            TransitionError::Unsupported(gixwright::Unsupported::SubmoduleEntry(_))
+        ),
+        "unexpected: {err:?}"
+    );
+}
