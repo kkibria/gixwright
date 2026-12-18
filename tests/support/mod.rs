@@ -220,12 +220,18 @@ pub fn copy_tree(src: &Path, dst: &Path) {
 fn copy_entry(src: &Path, dst: &Path) {
     let meta = fs::symlink_metadata(src).expect("stat copy source");
     if meta.file_type().is_symlink() {
-        let target = fs::read_link(src).expect("readlink");
-        if let Some(parent) = dst.parent() {
-            fs::create_dir_all(parent).expect("mkdir");
-        }
         #[cfg(unix)]
-        std::os::unix::fs::symlink(target, dst).expect("symlink");
+        {
+            let target = fs::read_link(src).expect("readlink");
+            if let Some(parent) = dst.parent() {
+                fs::create_dir_all(parent).expect("mkdir");
+            }
+            std::os::unix::fs::symlink(target, dst).expect("symlink");
+        }
+        #[cfg(not(unix))]
+        {
+            panic!("symlink fixtures are unsupported on this platform");
+        }
     } else if meta.is_dir() {
         fs::create_dir_all(dst).expect("mkdir copy");
         for entry in fs::read_dir(src).expect("readdir") {

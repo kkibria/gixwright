@@ -19,6 +19,7 @@ thread_local! {
     static AFTER_REMOVALS: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
         const { std::cell::RefCell::new(None) };
     static FAIL_AFTER_REMOVALS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    #[cfg(unix)]
     static BEFORE_INDEX_COMMIT: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
         const { std::cell::RefCell::new(None) };
     static CHECKOUT_OUTCOME_OVERRIDE: std::cell::RefCell<Option<gix::worktree::state::checkout::Outcome>> =
@@ -47,7 +48,7 @@ pub(crate) fn set_fail_after_removals(fail: bool) {
     FAIL_AFTER_REMOVALS.with(|slot| slot.set(fail));
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) fn set_before_index_commit_hook(hook: Option<Box<dyn FnOnce()>>) {
     BEFORE_INDEX_COMMIT.with(|slot| *slot.borrow_mut() = hook);
 }
@@ -542,7 +543,7 @@ pub(crate) fn apply(repo: &gix::Repository, plan: TransitionPlan) -> Result<Tran
         ));
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     BEFORE_INDEX_COMMIT.with(|slot| {
         if let Some(hook) = slot.borrow_mut().take() {
             hook();
