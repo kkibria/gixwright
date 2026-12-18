@@ -1,0 +1,12 @@
+[package]
+name = "gixwright"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT OR Apache-2.0"
+description = "Safe high-level Git worktree transitions built on gitoxide"
+repository = ""
+publish = false
+
+[dependencies]
+gix = { git = "https://github.com/GitoxideLabs/gitoxide", rev = "bd8a4b3fd87366a568a13618bbfe0459b5259428" }
