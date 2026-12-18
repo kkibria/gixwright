@@ -774,3 +774,32 @@ fn submodule_entry_unsupported() {
         "unexpected: {err:?}"
     );
 }
+
+#[test]
+fn attribute_change_between_indexes_refused() {
+    let fx = Fx::new("attribute-change");
+    let repo_path = fx.path("repo");
+    fx.init(&repo_path, "main");
+    fx.commit_file(&repo_path, ".gitattributes", b"*.txt text\n", "attributes");
+    fx.commit_file(&repo_path, "a.txt", b"a\n", "a");
+    fx.ok(&repo_path, &["checkout", "-q", "-b", "topic"]);
+    fx.commit_file(
+        &repo_path,
+        ".gitattributes",
+        b"*.txt -text\n",
+        "change attributes",
+    );
+    fx.ok(&repo_path, &["checkout", "-q", "main"]);
+    let before = observe(&fx, &repo_path);
+    let repo = gix::open(&repo_path).expect("open");
+    let err = switch_branch(&repo, &full_name("refs/heads/topic"), &options())
+        .expect_err("must be unsupported");
+    assert!(
+        matches!(
+            err,
+            TransitionError::Unsupported(gixwright::Unsupported::AttributesChanged(_))
+        ),
+        "unexpected: {err:?}"
+    );
+    assert_eq!(observe(&fx, &repo_path), before);
+}
