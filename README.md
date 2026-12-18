@@ -3,13 +3,17 @@
 Safe, high-level Git **worktree transitions** built on public
 [gitoxide](https://github.com/GitoxideLabs/gitoxide) APIs.
 
-Status: M4 research implementation. Not published. The API is provisional and
-pre-1.0. Only macOS arm64 has been verified; Linux and Windows are design
-targets, not supported platforms yet.
+Status: pre-1.0, not yet published to crates.io. The API is provisional.
+
+Qualified environments (CI, GitHub Actions):
+
+- macOS 15, arm64, case-insensitive APFS.
+- Ubuntu 24.04, x86_64, case-sensitive filesystem.
+- Windows 2025, x86_64, case-insensitive filesystem, with the exclusions below.
 
 ## Scope
 
-The initial public API has exactly two operations:
+The public API has exactly two operations:
 
 - `switch_branch`: move the worktree, index and finally `HEAD` to another
   local branch.
@@ -34,23 +38,17 @@ This library is intentionally more conservative than the Git CLI:
 - `CollisionPolicy::OverwriteIgnored` opts into overwriting ignored files only,
   matching Git's default `checkout` behavior for that narrow case.
   `CollisionPolicy::Refuse` corresponds to
-  `git checkout --no-overwrite-ignore`.
+  `git checkout --no-overwrite-ignore`. Untracked files are never overwritten.
 - Unrelated untracked and ignored content is preserved.
-- The transition refuses unmerged target indexes, bare repositories, linked
-  worktrees, submodule worktrees, sparse or split indexes, an unmerged base
-  index and submodule entries.
-- Attribute changes between base and target indexes are refused until a
-  target-index-driven filter stack is implemented.
 - `HEAD` is updated only after the worktree and index were applied. No
   automatic rollback is attempted; failure after mutation begins is reported
-  as `TransitionError::Partial`.
+  as `TransitionError::Partial`. No atomic multi-file transaction is promised.
+- The index is locked, observed state is revalidated, and concurrent external
+  mutation is detected where observable. The library does not make concurrent
+  mutation race-free.
 - Attribute files are read from the unchanged worktree; attribute changes
   between base and target indexes are refused rather than applied with the
   wrong filter context.
-- Switching branches updates the symbolic `HEAD` but does not append to HEAD's
-  reflog: gix-ref deliberately does not log symbolic reference updates. The
-  Git CLI does write that reflog entry. Branch refs and their reflogs are not
-  touched.
 
 ## Interpreting errors
 
@@ -68,8 +66,8 @@ This library is intentionally more conservative than the Git CLI:
 
 - `applied`: mutations confirmed to have completed;
 - `pending`: paths never attempted;
-- `uncertain`: paths attempted but not confirmable (for example a batch checkout
-  that failed mid-way);
+- `uncertain`: paths attempted but not confirmable (for example a batch
+  checkout that failed mid-way);
 - `index`: `Unchanged`, `Replaced` or `Unknown`;
 - `head`: `Unchanged`, `Switched` or `Unknown`, from observation where possible;
 - `detail`: stage and underlying diagnostics.
@@ -93,38 +91,46 @@ Rejected with typed errors: bare repositories, linked worktrees, submodule
 worktrees, sparse indexes, split indexes, unmerged base indexes, submodule
 entries and changed `.gitattributes`.
 
-## API sketch
+## Examples
 
 ```rust
-use gixwright::{switch_branch, apply_merge_result, TransitionOptions};
+use gixwright::{switch_branch, TransitionOptions};
 
 let repo = gix::open("/path/to/repo")?;
 let target: gix::refs::FullName = "refs/heads/topic".try_into()?;
 let outcome = switch_branch(&repo, &target, &TransitionOptions::default())?;
 ```
 
+```rust
+use gixwright::{apply_merge_result, TransitionOptions};
+
+let repo = gix::open("/path/to/repo")?;
+// Compute the merge with gitoxide in your own code.
+let merged_index = my_merge_helper(&repo)?;
+let outcome = apply_merge_result(&repo, merged_index, &TransitionOptions::default())?;
+```
+
 See the rustdoc (`cargo doc --open`) for the complete contract, error and
 outcome types.
 
-## Dependencies
+## Dependencies and toolchain
 
-`gix` is the released crates.io version `0.91.0`, resolved exactly by the
-committed `Cargo.lock`. The M0-M5 research used gitoxide Git revision
-`bd8a4b3fd87366a568a13618bbfe0459b5259428`; M6 qualified the released crate
-for the APIs this library uses. Companion crates are resolved transitively by
-Cargo and recorded in the lockfile.
+- Rust 1.95 or newer.
+- `gix` 0.91.0 from crates.io, resolved exactly by the committed
+  `Cargo.lock`. Companion crates are resolved transitively by Cargo and
+  recorded in the lockfile.
+- A Git executable is required only for tests (fixtures and independent
+  oracle). The library itself never invokes Git.
 
 ## Build and test
 
-Requires Rust 1.95 or newer and a Git executable for test fixtures/oracles.
-The library itself never invokes Git.
-
 ```sh
-cargo build
-cargo test
-cargo clippy --all-targets -- -D warnings
+cargo build --locked
+cargo test --locked
+cargo clippy --all-targets --locked -- -D warnings
 cargo fmt --check
-cargo doc --no-deps
+cargo doc --no-deps --locked
+cargo package --locked
 ```
 
 Tests use `git` from `PATH` by default. To use a specific reference Git:
@@ -138,11 +144,22 @@ system temporary directory and requires no private repositories.
 
 ## Platform notes
 
-- macOS arm64: verified (case-insensitive APFS collisions are detected or
-  refused; executable bits and symlinks are tested).
-- Linux: design-only.
-- Windows: design-only (executable bits, symlink privileges, reserved names,
-  path length and replacement semantics are unverified).
+- macOS and Linux run the full suite.
+- Windows runs the platform-independent suite. Unix-only tests (symlink
+  creation/escape, chmod-based removal and index-commit failures) are not
+  compiled on Windows and are not counted as passing there. Windows symlink
+  privileges and executable-bit behavior remain unverified. A Windows-specific
+  backslash-traversal fixture is included and runs on Windows.
+- Case-insensitive collision handling is exercised on macOS and Windows.
+
+## Known limitations
+
+- Symbolic `HEAD` updates do not append to HEAD's reflog: gix-ref deliberately
+  does not log symbolic reference updates, unlike the Git CLI. Branch refs and
+  their reflogs are untouched.
+- No automatic rollback, atomicity or race-free concurrency guarantee.
+- Sparse/split indexes, submodules and linked worktrees are unsupported and
+  rejected.
 
 ## License
 
