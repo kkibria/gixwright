@@ -27,6 +27,8 @@
 //! - Unrelated untracked and ignored content is preserved.
 //! - No automatic rollback is attempted; a failure after mutation begins is
 //!   reported as [`TransitionError::Partial`].
+//! - Switching updates the symbolic `HEAD` but not HEAD's reflog, because
+//!   gix-ref does not log symbolic reference updates; the Git CLI does.
 //!
 //! Only macOS arm64 has been verified. Linux and Windows are design targets,
 //! not supported platforms yet.
@@ -36,8 +38,12 @@ mod error;
 mod options;
 mod outcome;
 mod plan;
+#[cfg(test)]
+mod tests;
 
-pub use error::{PartialOutcome, Refusal, Result, TransitionError, Unsupported};
+pub use error::{
+    HeadState, IndexState, PartialOutcome, Refusal, Result, TransitionError, Unsupported,
+};
 pub use options::{CollisionPolicy, TransitionOptions};
 pub use outcome::{HeadDisposition, TransitionOutcome};
 
@@ -89,6 +95,7 @@ pub fn switch_branch(
         repo,
         target_state,
         switch_to: Some(target.clone()),
+        target_id: Some(commit_id),
         options: *options,
     })?;
     apply::apply(repo, plan)
@@ -109,6 +116,7 @@ pub fn apply_merge_result(
         repo,
         target_state: target_index,
         switch_to: None,
+        target_id: None,
         options: *options,
     })?;
     apply::apply(repo, plan)

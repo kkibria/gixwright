@@ -43,6 +43,9 @@ pub(crate) enum PlannedAction {
 #[derive(Debug, Clone)]
 pub(crate) struct PlannedEntry {
     pub path: BString,
+    /// Repository-relative path converted once, so application has no
+    /// fallible path conversion after mutation begins.
+    pub native_path: PathBuf,
     pub action: PlannedAction,
     pub target: Option<IndexEntryData>,
     pub expected_disk: Option<DiskFingerprint>,
@@ -55,6 +58,7 @@ pub(crate) struct TransitionPlan {
     pub head_before: Option<FullName>,
     pub head_id_before: Option<gix::ObjectId>,
     pub base_checksum: Option<gix::ObjectId>,
+    pub target_id: Option<gix::ObjectId>,
     pub entries: Vec<PlannedEntry>,
     pub preserved: Vec<BString>,
 }
@@ -63,6 +67,7 @@ pub(crate) struct PlanRequest<'a> {
     pub repo: &'a gix::Repository,
     pub target_state: gix::index::State,
     pub switch_to: Option<FullName>,
+    pub target_id: Option<gix::ObjectId>,
     pub options: TransitionOptions,
 }
 
@@ -113,6 +118,7 @@ fn admit(
         return Err(TransitionError::Unsupported(Unsupported::SplitIndex));
     }
     for entry in base.entries() {
+        validate_index_path(entry.path(base))?;
         if entry.stage() != Stage::Unconflicted {
             return Err(TransitionError::Unsupported(Unsupported::UnmergedBaseIndex));
         }
@@ -123,6 +129,7 @@ fn admit(
         }
     }
     for entry in target.entries() {
+        validate_index_path(entry.path(target))?;
         if entry.stage() != Stage::Unconflicted {
             return Err(TransitionError::Refused(Refusal::ConflictedTargetIndex));
         }
@@ -161,6 +168,24 @@ fn shared_index_present(repo: &gix::Repository) -> bool {
         }),
         Err(_) => false,
     }
+}
+
+fn validate_index_path(path: &BStr) -> Result<()> {
+    let native = gix::path::from_bstr(path)?;
+    let mut components = native.components();
+    if native.is_absolute() || components.next().is_none() {
+        return Err(TransitionError::Refused(Refusal::UnsafePath(
+            path.to_owned(),
+        )));
+    }
+    for component in native.components() {
+        if !matches!(component, Component::Normal(_)) {
+            return Err(TransitionError::Refused(Refusal::UnsafePath(
+                path.to_owned(),
+            )));
+        }
+    }
+    Ok(())
 }
 
 fn attribute_entries(state: &gix::index::State) -> BTreeMap<BString, gix::ObjectId> {
@@ -245,7 +270,7 @@ fn is_ignored(repo: &gix::Repository, index: &gix::index::State, path: &BStr) ->
 
 pub(crate) fn disk_fingerprint(path: &Path, kind: DiskKind) -> Result<DiskFingerprint> {
     let content = match kind {
-        DiskKind::Dir => None,
+        DiskKind::Dir => Some(dir_content_hash(path)?),
         DiskKind::Symlink => {
             let target = fs::read_link(path).map_err(|e| TransitionError::io(path, e))?;
             Some(hash_bytes(target.to_string_lossy().as_bytes()))
@@ -258,13 +283,56 @@ pub(crate) fn disk_fingerprint(path: &Path, kind: DiskKind) -> Result<DiskFinger
     Ok(DiskFingerprint { kind, content })
 }
 
+fn dir_content_hash(dir: &Path) -> Result<gix::ObjectId> {
+    let mut buf = Vec::new();
+    collect_dir(dir, dir, &mut buf)?;
+    Ok(hash_bytes(&buf))
+}
+
+fn collect_dir(root: &Path, dir: &Path, buf: &mut Vec<u8>) -> Result<()> {
+    let mut entries = Vec::new();
+    for entry in fs::read_dir(dir).map_err(|e| TransitionError::io(dir, e))? {
+        entries.push(entry.map_err(|e| TransitionError::io(dir, e))?);
+    }
+    entries.sort_by_key(|e| e.file_name());
+    for entry in entries {
+        let path = entry.path();
+        let rel = path
+            .strip_prefix(root)
+            .map_err(|e| TransitionError::Gix(format!("strip dir prefix: {e}")))?;
+        let rel = bstring(rel)?;
+        let meta = fs::symlink_metadata(&path).map_err(|e| TransitionError::io(&path, e))?;
+        if meta.is_dir() {
+            buf.push(b'd');
+            buf.extend_from_slice(&rel);
+            buf.push(0);
+            collect_dir(root, &path, buf)?;
+        } else if meta.file_type().is_symlink() {
+            let target = fs::read_link(&path).map_err(|e| TransitionError::io(&path, e))?;
+            buf.push(b'l');
+            buf.extend_from_slice(&rel);
+            buf.push(0);
+            buf.extend_from_slice(target.to_string_lossy().as_bytes());
+            buf.push(0);
+        } else {
+            let data = fs::read(&path).map_err(|e| TransitionError::io(&path, e))?;
+            let id = hash_bytes(&data);
+            buf.push(b'f');
+            buf.extend_from_slice(&rel);
+            buf.push(0);
+            buf.extend_from_slice(id.as_bytes());
+        }
+    }
+    Ok(())
+}
+
 fn hash_bytes(data: &[u8]) -> gix::ObjectId {
     // SHA-1 content fingerprint; repository object hashing is not needed here.
     gix::objs::compute_hash(gix::hash::Kind::Sha1, gix::objs::Kind::Blob, data)
         .expect("sha1 is a valid hash kind")
 }
 
-fn check_symlink_escape(workdir: &Path, path: &BStr) -> Result<()> {
+pub(crate) fn check_symlink_escape(workdir: &Path, path: &BStr) -> Result<()> {
     let rel = gix::path::from_bstr(path)?;
     let mut cursor = workdir.to_path_buf();
     let components: Vec<Component<'_>> = rel.components().collect();
@@ -447,6 +515,7 @@ pub(crate) fn plan(request: PlanRequest<'_>) -> Result<TransitionPlan> {
                 }
                 entries.push(PlannedEntry {
                     path: path.clone(),
+                    native_path: workdir.join(gix::path::from_bstr(path)?),
                     action: PlannedAction::Create,
                     target: Some(*target_entry),
                     expected_disk: None,
@@ -460,6 +529,7 @@ pub(crate) fn plan(request: PlanRequest<'_>) -> Result<TransitionPlan> {
                 }
                 entries.push(PlannedEntry {
                     path: path.clone(),
+                    native_path: workdir.join(gix::path::from_bstr(path)?),
                     action: PlannedAction::Create,
                     target: Some(*target_entry),
                     expected_disk: Some(disk_fingerprint(
@@ -487,6 +557,7 @@ pub(crate) fn plan(request: PlanRequest<'_>) -> Result<TransitionPlan> {
                 };
                 entries.push(PlannedEntry {
                     path: path.clone(),
+                    native_path: workdir.join(gix::path::from_bstr(path)?),
                     action,
                     target: Some(*target_entry),
                     expected_disk: Some(disk_fingerprint(
@@ -502,6 +573,7 @@ pub(crate) fn plan(request: PlanRequest<'_>) -> Result<TransitionPlan> {
         let kind = disk[path];
         entries.push(PlannedEntry {
             path: path.clone(),
+            native_path: workdir.join(gix::path::from_bstr(path)?),
             action: PlannedAction::Remove,
             target: None,
             expected_disk: Some(disk_fingerprint(
@@ -545,6 +617,7 @@ pub(crate) fn plan(request: PlanRequest<'_>) -> Result<TransitionPlan> {
         head_before,
         head_id_before,
         base_checksum: index.checksum(),
+        target_id: request.target_id,
         entries,
         preserved: preserved_paths(&disk, &base, &target),
     })

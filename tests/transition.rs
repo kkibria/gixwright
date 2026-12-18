@@ -393,9 +393,22 @@ fn attributes_conversion_matches_git() {
         b"*.txt text eol=crlf\n",
         "attributes",
     );
+    fx.commit_file(
+        &base,
+        "sub/.gitattributes",
+        b"*.dat text eol=crlf\n",
+        "nested attributes",
+    );
     fx.commit_file(&base, "data.txt", b"one\ntwo\n", "data");
+    fx.commit_file(&base, "sub/nested.dat", b"one\ntwo\n", "nested data");
     fx.ok(&base, &["checkout", "-q", "-b", "topic"]);
     fx.commit_file(&base, "data.txt", b"one\ntwo\nthree\n", "change");
+    fx.commit_file(
+        &base,
+        "sub/nested.dat",
+        b"one\ntwo\nthree\n",
+        "nested change",
+    );
     fx.ok(&base, &["checkout", "-q", "main"]);
 
     let oracle = fx.path("oracle");
@@ -410,6 +423,11 @@ fn attributes_conversion_matches_git() {
     assert!(
         bytes.windows(2).any(|w| w == b"\r\n"),
         "expected CRLF conversion"
+    );
+    let nested = fs::read(subject.join("sub/nested.dat")).unwrap();
+    assert!(
+        nested.windows(2).any(|w| w == b"\r\n"),
+        "expected nested CRLF conversion"
     );
 }
 
@@ -802,4 +820,142 @@ fn attribute_change_between_indexes_refused() {
         "unexpected: {err:?}"
     );
     assert_eq!(observe(&fx, &repo_path), before);
+}
+
+#[test]
+fn unchanged_attribute_files_not_rewritten() {
+    use std::fs::FileTimes;
+    use std::time::{Duration, SystemTime};
+
+    let fx = Fx::new("attributes-preserve");
+    let repo_path = fx.path("repo");
+    fx.init(&repo_path, "main");
+    fx.commit_file(
+        &repo_path,
+        ".gitattributes",
+        b"*.txt text\n",
+        "root attributes",
+    );
+    fx.commit_file(
+        &repo_path,
+        "sub/.gitattributes",
+        b"*.dat text\n",
+        "nested attributes",
+    );
+    fx.commit_file(&repo_path, "a.txt", b"a\n", "a");
+    fx.ok(&repo_path, &["checkout", "-q", "-b", "topic"]);
+    fx.commit_file(&repo_path, "a.txt", b"changed\n", "change");
+    fx.ok(&repo_path, &["checkout", "-q", "main"]);
+
+    let stamp = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+    for rel in [".gitattributes", "sub/.gitattributes"] {
+        let file = fs::OpenOptions::new()
+            .write(true)
+            .open(repo_path.join(rel))
+            .expect("open attribute file");
+        file.set_times(FileTimes::new().set_modified(stamp))
+            .expect("set mtime");
+    }
+    let before: Vec<SystemTime> = [".gitattributes", "sub/.gitattributes"]
+        .iter()
+        .map(|rel| {
+            fs::metadata(repo_path.join(rel))
+                .unwrap()
+                .modified()
+                .unwrap()
+        })
+        .collect();
+
+    let repo = gix::open(&repo_path).expect("open");
+    switch_branch(&repo, &full_name("refs/heads/topic"), &options()).expect("switch");
+
+    let after: Vec<SystemTime> = [".gitattributes", "sub/.gitattributes"]
+        .iter()
+        .map(|rel| {
+            fs::metadata(repo_path.join(rel))
+                .unwrap()
+                .modified()
+                .unwrap()
+        })
+        .collect();
+    assert_eq!(
+        before, after,
+        "unchanged attribute files must not be rewritten"
+    );
+    assert_eq!(
+        fs::read(repo_path.join(".gitattributes")).unwrap(),
+        b"*.txt text\n"
+    );
+    assert_eq!(
+        fs::read(repo_path.join("sub/.gitattributes")).unwrap(),
+        b"*.dat text\n"
+    );
+}
+
+#[test]
+fn identical_tree_switch_updates_head() {
+    let fx = Fx::new("identical-tree");
+    let repo_path = fx.path("repo");
+    fx.init(&repo_path, "main");
+    fx.commit_file(&repo_path, "a.txt", b"a\n", "base");
+    fx.ok(&repo_path, &["branch", "topic"]);
+    let index_before = fs::read(repo_path.join(".git/index")).expect("index");
+    let reflog_before = fs::read(repo_path.join(".git/logs/HEAD")).expect("reflog");
+    let repo = gix::open(&repo_path).expect("open");
+    switch_branch(&repo, &full_name("refs/heads/topic"), &options()).expect("switch");
+    assert_eq!(
+        fx.ok(&repo_path, &["symbolic-ref", "--short", "HEAD"])
+            .trim(),
+        "topic"
+    );
+    assert_eq!(
+        fs::read(repo_path.join(".git/index")).expect("index"),
+        index_before
+    );
+    // Documented limitation: gix-ref deliberately does not write a reflog for
+    // symbolic ref updates, so HEAD's reflog is unchanged.
+    assert_eq!(
+        fs::read(repo_path.join(".git/logs/HEAD")).expect("reflog"),
+        reflog_before
+    );
+}
+
+#[test]
+fn missing_and_non_local_branches_refused() {
+    let fx = Fx::new("branch-refusals");
+    let repo_path = fx.path("repo");
+    fx.init(&repo_path, "main");
+    fx.commit_file(&repo_path, "a.txt", b"a\n", "base");
+    fx.ok(&repo_path, &["update-ref", "refs/remotes/origin/x", "HEAD"]);
+    let repo = gix::open(&repo_path).expect("open");
+
+    let err = switch_branch(&repo, &full_name("refs/heads/nope"), &options())
+        .expect_err("missing branch");
+    assert!(
+        matches!(err, TransitionError::Refused(Refusal::BranchNotFound(_))),
+        "got {err:?}"
+    );
+
+    let err = switch_branch(&repo, &full_name("refs/remotes/origin/x"), &options())
+        .expect_err("remote branch");
+    assert!(
+        matches!(err, TransitionError::Refused(Refusal::NotALocalBranch(_))),
+        "got {err:?}"
+    );
+}
+
+#[test]
+fn unborn_head_refused() {
+    let fx = Fx::new("unborn");
+    let repo_path = fx.path("repo");
+    fx.init(&repo_path, "main");
+    fx.commit_file(&repo_path, "a.txt", b"a\n", "base");
+    fx.ok(&repo_path, &["checkout", "-q", "--orphan", "orphan"]);
+    let repo = gix::open(&repo_path).expect("open");
+    let err =
+        switch_branch(&repo, &full_name("refs/heads/main"), &options()).expect_err("unborn HEAD");
+    assert!(
+        matches!(err, TransitionError::Refused(Refusal::HeadNotOnBranch)),
+        "got {err:?}"
+    );
 }

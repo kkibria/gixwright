@@ -43,7 +43,46 @@ This library is intentionally more conservative than the Git CLI:
   target-index-driven filter stack is implemented.
 - `HEAD` is updated only after the worktree and index were applied. No
   automatic rollback is attempted; failure after mutation begins is reported
-  as `TransitionError::Partial` with the known state.
+  as `TransitionError::Partial`.
+- Attribute files are read from the unchanged worktree; attribute changes
+  between base and target indexes are refused rather than applied with the
+  wrong filter context.
+- Switching branches updates the symbolic `HEAD` but does not append to HEAD's
+  reflog: gix-ref deliberately does not log symbolic reference updates. The
+  Git CLI does write that reflog entry. Branch refs and their reflogs are not
+  touched.
+
+## Interpreting errors
+
+| Error | Meaning |
+|---|---|
+| `Refused` | Pre-mutation rejection: dirty tracked state, untracked/ignored collision, case alias, symlink escape, conflicted target index, missing/non-local branch, detached/unborn HEAD, unsafe path. |
+| `Unsupported` | Repository or index shape outside the supported contract (bare, linked worktree, submodule, sparse/split index, unmerged base, submodule entry, changed attributes). |
+| `Stale` | HEAD, target branch, index or a planned worktree path changed between planning and the locked revalidation. |
+| `Locked` | Another process owns the index lock. The foreign lock is preserved. |
+| `Io` | Filesystem error before mutation. |
+| `Partial` | Mutation began but did not complete. See the fields below. |
+| `Gix` | A gitoxide operation failed before mutation. |
+
+`PartialOutcome` separates:
+
+- `applied`: mutations confirmed to have completed;
+- `pending`: paths never attempted;
+- `uncertain`: paths attempted but not confirmable (for example a batch checkout
+  that failed mid-way);
+- `index`: `Unchanged`, `Replaced` or `Unknown`;
+- `head`: `Unchanged`, `Switched` or `Unknown`, from observation where possible;
+- `detail`: stage and underlying diagnostics.
+
+## Caller responsibilities
+
+- Serialize access: the library detects observable drift and uses the index
+  lock, but does not make concurrent mutation race-free.
+- Resolve any reported partial state; the library never repairs or rolls back.
+- Provide an explicit identity if the environment has none; the library does
+  not synthesize one.
+- Choose an overwrite policy deliberately; the safe default is stricter than
+  the Git CLI.
 
 ## Supported repository shapes
 
@@ -77,6 +116,7 @@ selected and verification rerun before any crates.io publication.
 ## Build and test
 
 Requires Rust 1.95 or newer and a Git executable for test fixtures/oracles.
+The library itself never invokes Git.
 
 ```sh
 cargo build

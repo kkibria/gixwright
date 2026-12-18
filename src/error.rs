@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use gix::bstr::BString;
 
-use crate::outcome::HeadDisposition;
+use gix::refs::FullName;
 
 /// Result alias used by the public API.
 pub type Result<T> = std::result::Result<T, TransitionError>;
@@ -28,7 +28,7 @@ pub enum TransitionError {
         source: std::io::Error,
     },
     /// Mutation began and did not complete.
-    Partial(PartialOutcome),
+    Partial(Box<PartialOutcome>),
     /// A gitoxide operation failed in a way that does not fit the categories above.
     Gix(String),
 }
@@ -103,6 +103,8 @@ pub enum Refusal {
     NotALocalBranch(String),
     /// HEAD is detached or unborn for a branch switch.
     HeadNotOnBranch,
+    /// An index path is absolute, contains a parent traversal or is empty.
+    UnsafePath(BString),
 }
 
 impl fmt::Display for Refusal {
@@ -141,6 +143,7 @@ impl fmt::Display for Refusal {
                     "HEAD must be a born symbolic reference to a local branch"
                 )
             }
+            Refusal::UnsafePath(path) => write!(f, "unsafe index path: {path}"),
         }
     }
 }
@@ -194,23 +197,54 @@ impl fmt::Display for Unsupported {
 /// State known after a mutation started but did not complete.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PartialOutcome {
-    /// Paths whose mutation completed.
+    /// Paths whose mutation was confirmed by observation.
     pub applied: Vec<BString>,
-    /// Paths not yet processed when the failure occurred.
+    /// Paths that were never attempted.
     pub pending: Vec<BString>,
-    /// Best-known HEAD state at failure time.
-    pub head: HeadDisposition,
+    /// Paths whose mutation was attempted but could not be confirmed.
+    pub uncertain: Vec<BString>,
+    /// Index replacement state.
+    pub index: IndexState,
+    /// HEAD state from the last reliable observation.
+    pub head: HeadState,
     /// Human-readable stage and cause.
     pub detail: String,
+}
+
+/// Whether the index file was replaced.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IndexState {
+    /// The original index is still in place.
+    Unchanged,
+    /// The new index was committed.
+    Replaced,
+    /// The index write or commit failed in a way that leaves the state unclear.
+    Unknown,
+}
+
+/// HEAD state after a failure, from observation where possible.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HeadState {
+    /// HEAD was observed unchanged.
+    Unchanged,
+    /// HEAD was observed on the target branch.
+    Switched {
+        from: Option<FullName>,
+        to: FullName,
+    },
+    /// HEAD could not be reliably observed, or changed unexpectedly.
+    Unknown,
 }
 
 impl fmt::Display for PartialOutcome {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "{} applied, {} pending, HEAD {:?}: {}",
+            "{} applied, {} pending, {} uncertain, index {:?}, HEAD {:?}: {}",
             self.applied.len(),
             self.pending.len(),
+            self.uncertain.len(),
+            self.index,
             self.head,
             self.detail
         )

@@ -5,7 +5,7 @@ edition = "2024"
 rust-version = "1.95"
 license = "MIT OR Apache-2.0"
 description = "Safe high-level Git worktree transitions built on gitoxide"
-repository = ""
+repository = "https://github.com/kkibria/gixwright.git"
 publish = false
 
 [dependencies]
